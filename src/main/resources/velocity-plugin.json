@@ -1,7 +1,7 @@
 {
   "id": "yinwubridge",
   "name": "YinwuBridge",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Lobby portal server switching",
   "authors": ["Yinwu"],
   "main": "io.yinwu.bridge.YinwuBridge"

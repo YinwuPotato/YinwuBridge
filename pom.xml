@@ -5,7 +5,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.yinwu</groupId>
   <artifactId>yinwu-bridge</artifactId>
-  <version>1.0.6</version>
+  <version>1.0.7</version>
   <name>YinwuBridge</name>
   <description>在 Velocity 上处理切服请求，向大厅发送到达通知。</description>
 

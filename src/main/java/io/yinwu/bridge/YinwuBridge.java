@@ -11,9 +11,12 @@ import com.velocitypowered.api.proxy.ServerConnection;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.DataInputStream;
 import java.util.Optional;
 import java.util.logging.Logger;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 
 /**
  * YinwuBridge —— 大厅「传送门切服」的 Velocity 侧实现。
@@ -23,7 +26,7 @@ import java.util.logging.Logger;
  * {@code createConnectionRequest} 完成切服 —— 不走 bungeecord 老通道，
  * 不依赖 bungee-plugin-message-channel 配置。
  */
-@Plugin(id = "yinwubridge", name = "YinwuBridge", version = "1.0.6",
+@Plugin(id = "yinwubridge", name = "YinwuBridge", version = "1.0.7",
         description = "Lobby portal server switching", authors = {"Yinwu"})
 public final class YinwuBridge {
 
@@ -62,7 +65,7 @@ public final class YinwuBridge {
         this.logger.info("YinwuBridge 已启用，监听通道 " + CHANNEL.getId());
     }
 
-    /** 玩家完整连上某个子服后触发：连到 lobby 就发到达通知（此时连接已建立，消息不会丢）。 */
+    /** 玩家从其他子服连到大厅时，分别发送到达通知并写入共享记录。 */
     @Subscribe
     public void onServerConnected(com.velocitypowered.api.event.player.ServerConnectedEvent event) {
         String target = event.getServer().getServerInfo().getName();
@@ -78,15 +81,22 @@ public final class YinwuBridge {
             java.io.DataOutputStream out = new java.io.DataOutputStream(buffer);
             out.writeUTF(event.getPlayer().getUsername());
             out.flush();
-            event.getServer().sendPluginMessage(ARRIVE_CHANNEL, buffer.toByteArray());
-            this.logger.info("到达通知: " + event.getPlayer().getUsername() + " → " + target);
-            writeArrival(event.getPlayer().getUsername(), event.getPlayer().getUniqueId().toString());
-        } catch (Throwable throwable) {
-            this.logger.warning("到达通知发送失败: " + throwable);
+            boolean sent = event.getServer().sendPluginMessage(ARRIVE_CHANNEL, buffer.toByteArray());
+            if (sent) {
+                this.logger.info("已发送到达通知: " + event.getPlayer().getUsername() + " → " + target);
+            } else {
+                this.logger.warning("到达通知未发出: " + event.getPlayer().getUsername() + " → " + target);
+            }
+        } catch (IOException | RuntimeException ex) {
+            this.logger.warning("到达通知发送失败: " + ex);
+        } finally {
+            // 消息通道暂不可用时，大厅仍可通过共享文件补查。
+            writeArrival(event.getPlayer().getUniqueId().toString());
         }
     }
-    /** 把"谁刚切进大厅"写进 arrivals/<uuid>.txt（一人一文件，互不影响）。 */
-    private void writeArrival(String playerName, String uuid) {
+
+    /** 把到达时间写进每名玩家独立的 UUID 文件。 */
+    private void writeArrival(String uuid) {
         try {
             java.nio.file.Path dir = java.nio.file.Paths.get("plugins", "YinwuBridge", "arrivals");
             java.nio.file.Files.createDirectories(dir);
@@ -112,14 +122,16 @@ public final class YinwuBridge {
             DataInputStream in = new DataInputStream(new ByteArrayInputStream(event.getData()));
             String playerName = in.readUTF();
             String serverName = in.readUTF();
-            Optional<RegisteredServer> target = this.server.getServer(serverName);
-            if (!target.isPresent()) {
-                this.logger.warning("切服失败：代理里没有服务器 " + serverName);
+            Optional<Player> player = this.server.getPlayer(playerName);
+            if (player.isEmpty()) {
+                this.logger.warning("切服失败：玩家不在线 " + playerName);
                 return;
             }
-            Optional<Player> player = this.server.getPlayer(playerName);
-            if (!player.isPresent()) {
-                this.logger.warning("切服失败：玩家不在线 " + playerName);
+            Optional<RegisteredServer> target = this.server.getServer(serverName);
+            if (target.isEmpty()) {
+                this.logger.warning("切服失败：代理里没有服务器 " + serverName);
+                player.get().sendMessage(Component.text("无法切服，代理未登记服务器 " + serverName
+                        + "，请联系管理员。", NamedTextColor.RED));
                 return;
             }
             this.logger.info("切服：" + playerName + " -> " + serverName);
